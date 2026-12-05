@@ -15,7 +15,9 @@ from astro_harbor_cli.preflight import VerdictSubmission, analyze_ast_risk
 
 app = typer.Typer(name="astro", help="AstroHarbor Scientific Verification Competition CLI")
 batch_app = typer.Typer(help="Weekly batch management")
+bench_app = typer.Typer(help="Model x Agent Harness benchmark")
 app.add_typer(batch_app, name="batch")
+app.add_typer(bench_app, name="benchmark")
 console = Console()
 
 CONFIG_PATH = Path.home() / ".astro_harbor" / "config.json"
@@ -195,13 +197,23 @@ def submit(
     batch_id: int = typer.Option(1),
     verdict: Path = typer.Option(..., "--verdict"),
     script: Path = typer.Option(..., "--script"),
+    model: str | None = typer.Option(None, "--model", help="Optional model name for Model x Harness benchmark"),
+    harness: str | None = typer.Option(None, "--harness", help="Optional agent harness name"),
+    provider: str | None = typer.Option(None, "--provider", help="Optional model provider override"),
 ) -> None:
     """Submit verdict.json and reproduce.py and stream verification progress."""
     cfg = _load_cfg()
+    form_data: dict[str, str] = {"track": track, "batch_id": str(batch_id), "submission_type": "PRIMARY"}
+    if model:
+        form_data["model_name"] = model
+    if harness:
+        form_data["agent_harness"] = harness
+    if provider:
+        form_data["model_provider"] = provider
     with verdict.open("rb") as vf, script.open("rb") as sf:
         r = httpx.post(
             f"{cfg['api_url']}/submissions",
-            data={"track": track, "batch_id": str(batch_id), "submission_type": "PRIMARY"},
+            data=form_data,
             files={"verdict_file": ("verdict.json", vf, "application/json"), "script_file": ("reproduce.py", sf, "text/x-python")},
             headers=_headers(cfg),
             timeout=30,
@@ -257,6 +269,63 @@ def leaderboard() -> None:
     for idx, row in enumerate(data.get("gate_a_board", []), start=1):
         ga_table.add_row(str(idx), row["display_name"], f"{row['score_100']:.2f}", f"{row['l1_class_f1']:.3f}")
     console.print(ga_table)
+
+
+@bench_app.command("board")
+def benchmark_board(
+    by: str = typer.Option("pair", "--by", help="Grouping: pair | model | harness"),
+    include_baselines: bool = typer.Option(True, "--include-baselines/--no-baselines", help="Include Harbor Docker reference baselines"),
+) -> None:
+    """Display the Model x Agent Harness evaluation leaderboard."""
+    cfg = _load_cfg()
+    r = httpx.get(
+        f"{cfg['api_url']}/model-benchmark",
+        params={"include_baselines": str(include_baselines).lower()},
+        timeout=15,
+    )
+    r.raise_for_status()
+    data = r.json()
+    key = {"pair": "by_pair", "model": "by_model", "harness": "by_harness"}.get(by, "by_pair")
+    rows = data.get(key, [])
+    table = Table(title=f"Model x Agent Harness Leaderboard ({data.get('suite_id', '')}, {by})")
+    table.add_column("#", justify="right")
+    table.add_column("Model / Harness")
+    table.add_column("Solved", justify="center")
+    table.add_column("Index", justify="right")
+    table.add_column("Mean", justify="right")
+    table.add_column("Trap%", justify="right")
+    table.add_column("Pass%", justify="right")
+    table.add_column("Authors", justify="right")
+    table.add_column("Pass/Total", justify="right")
+    for row in rows:
+        name = row.get("label", "")
+        if row.get("is_reference_baseline"):
+            name = f"{name} [baseline]"
+        table.add_row(
+            str(row.get("rank", "")),
+            name,
+            f"{row.get('tasks_solved', 0)}/{row.get('tasks_total', 6)}",
+            f"{float(row.get('index_score', 0.0)):.2f}",
+            f"{float(row.get('mean_score', 0.0)):.2f}",
+            f"{float(row.get('trap_rejection_pct', 0.0)):.1f}%",
+            f"{float(row.get('pass_rate_pct', 0.0)):.1f}%",
+            str(row.get("distinct_authors", 0)),
+            f"{row.get('passed_runs', 0)}/{row.get('total_runs', 0)}",
+        )
+    console.print(table)
+
+
+@bench_app.command("upload")
+def benchmark_upload(
+    report: Path = typer.Argument(..., exists=True, help="JSON report produced by scripts/eval_model_harness.py --output"),
+) -> None:
+    """Upload a Harbor v1.0 Model x Harness evaluation report."""
+    cfg = _load_cfg()
+    payload = json.loads(report.read_text(encoding="utf-8"))
+    r = httpx.post(f"{cfg['api_url']}/model-benchmark/runs", json=payload, headers=_headers(cfg), timeout=30)
+    r.raise_for_status()
+    res = r.json()
+    console.print(f"[green]Uploaded {res.get('count', 0)} runs[/green] (ids={res.get('created_ids', [])})")
 
 
 if __name__ == "__main__":
