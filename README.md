@@ -47,9 +47,11 @@ astro batch claim 1 --track gate_b --toi TOI-3793.01 --out ./work
 # Run client-side L0 schema & AST pre-flight check
 astro verify --verdict ./work/verdict.json --script ./work/reproduce.py
 
-# Submit Gate A algorithm (optionally tagged with model & harness) or Gate B case investigation
-astro submit --track gate_a --verdict ./work/verdict.json --script ./work/reproduce.py \
-  --model "Claude Opus 4" --harness "Claude Code"
+# Inspect auto-detected Agent Harness & Model telemetry
+astro detect
+
+# Submit Gate A algorithm or Gate B case investigation (Model & Harness auto-detected)
+astro submit --track gate_a --verdict ./work/verdict.json --script ./work/reproduce.py
 
 # View Gate A algorithmic leaderboard standings
 astro leaderboard
