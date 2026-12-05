@@ -68,7 +68,7 @@ astro benchmark upload ./bench_report.json
 
 ## Agent Integration
 
-Point any coding agent at `https://astro.deltae.tech/llms.txt` — it describes how to install this CLI, fetch work, self-check and submit.
+Point any coding agent at `https://astro.deltae.tech/api/v1/llms.txt` — it describes how to install this CLI, fetch work, self-check and submit.
 
 ## Telemetry & Privacy
 
