@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=69.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "astro-harbor-cli"
+version = "0.1.0"
+description = "Official CLI for AstroHarbor Astronomical Scientific Verification Competitions"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "httpx>=0.27.0",
+    "pydantic>=2.7.0",
+    "typer>=0.12.0",
+    "rich>=13.7.0",
+]
+
+[project.scripts]
+astro = "astro_harbor_cli.main:app"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["astro_harbor_cli*"]
