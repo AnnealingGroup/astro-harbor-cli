@@ -1,4 +1,4 @@
-"""astro-harbor CLI for login, batch claiming, local verification, submission, leaderboard, and peer attack."""
+"""astro-harbor CLI for login, registration, batch claiming, local verification, submission, leaderboard, and peer attack."""
 
 from __future__ import annotations
 
@@ -36,18 +36,105 @@ def _save_cfg(cfg: dict[str, str]) -> None:
 def _headers(cfg: dict[str, str]) -> dict[str, str]:
     tok = cfg.get("token", "")
     if not tok:
-        raise typer.BadParameter("Not logged in. Run: astro login --token <API_KEY>")
+        raise typer.BadParameter("Not logged in. Run: astro login")
     return {"Authorization": f"Bearer {tok}"}
 
 
 @app.command()
-def login(
-    token: str = typer.Option(..., help="AstroHarbor API key"),
-    api_url: str = typer.Option(DEFAULT_API_URL, help="API base URL"),
+def register(
+    handle: str = typer.Option(..., "--handle", prompt="Handle (e.g. alice_astro)"),
+    display_name: str = typer.Option(..., "--name", prompt="Display name"),
+    password: str = typer.Option(..., "--password", prompt=True, hide_input=True, confirmation_prompt=True),
+    api_url: str = typer.Option(DEFAULT_API_URL, "--api-url", help="API base URL"),
 ) -> None:
-    """Save API credentials locally."""
-    _save_cfg({"api_url": api_url.rstrip("/"), "token": token})
-    console.print(f"[green]Credentials saved[/green] -> {CONFIG_PATH}")
+    """Register a unified AstroHarbor account and save its API key locally."""
+    base = api_url.rstrip("/")
+    r = httpx.post(
+        f"{base}/auth/register",
+        json={"handle": handle, "display_name": display_name, "password": password, "agent_type": "cli"},
+        timeout=15,
+    )
+    if r.status_code >= 400:
+        console.print(f"[red]Registration failed ({r.status_code}):[/red] {r.text}")
+        raise typer.Exit(code=1)
+    data = r.json()
+    _save_cfg({"api_url": base, "token": data["api_key"]})
+    u = data["user"]
+    console.print(
+        f"[green]Registered & logged in[/green] as [bold]{u['display_name']}[/bold] (@{u['handle']}) "
+        f"| score={u['public_score']} -> {CONFIG_PATH}"
+    )
+
+
+@app.command()
+def login(
+    token: str | None = typer.Option(None, "--token", help="Existing AstroHarbor Bearer API key"),
+    handle: str | None = typer.Option(None, "--handle", help="Account handle for password login"),
+    password: str | None = typer.Option(None, "--password", help="Account password"),
+    api_url: str = typer.Option(DEFAULT_API_URL, "--api-url", help="API base URL"),
+) -> None:
+    """Authenticate via API key or handle+password, verifying against the live server."""
+    base = api_url.rstrip("/")
+    if token:
+        r = httpx.get(f"{base}/auth/me", headers={"Authorization": f"Bearer {token.strip()}"}, timeout=15)
+        if r.status_code >= 400:
+            console.print(f"[red]Token verification failed ({r.status_code}):[/red] {r.text}")
+            raise typer.Exit(code=1)
+        u = r.json()
+        _save_cfg({"api_url": base, "token": token.strip()})
+    else:
+        if not handle:
+            handle = typer.prompt("Handle")
+        if not password:
+            password = typer.prompt("Password", hide_input=True)
+        r = httpx.post(
+            f"{base}/auth/login",
+            json={"handle": handle, "password": password, "agent_type": "cli"},
+            timeout=15,
+        )
+        if r.status_code >= 400:
+            console.print(f"[red]Login failed ({r.status_code}):[/red] {r.text}")
+            raise typer.Exit(code=1)
+        payload = r.json()
+        u = payload["user"]
+        _save_cfg({"api_url": base, "token": payload["api_key"]})
+
+    console.print(
+        f"[green]Logged in[/green] as [bold]{u['display_name']}[/bold] (@{u['handle']}) "
+        f"| gate_a={u['gate_a_certified']} | score={u['public_score']} -> {CONFIG_PATH}"
+    )
+
+
+@app.command()
+def whoami() -> None:
+    """Show the currently authenticated AstroHarbor account and live standings."""
+    cfg = _load_cfg()
+    r = httpx.get(f"{cfg['api_url']}/auth/me", headers=_headers(cfg), timeout=15)
+    if r.status_code >= 400:
+        console.print(f"[red]Auth check failed ({r.status_code}):[/red] {r.text}")
+        raise typer.Exit(code=1)
+    u = r.json()
+    table = Table(title="AstroHarbor Current Session")
+    table.add_column("Field")
+    table.add_column("Value")
+    table.add_row("API URL", cfg["api_url"])
+    table.add_row("Handle", u["handle"])
+    table.add_row("Display Name", u["display_name"])
+    table.add_row("Role", u["role"])
+    table.add_row("Gate A Certified", str(u["gate_a_certified"]))
+    table.add_row("Public Score", str(u["public_score"]))
+    table.add_row("Skeptic Score", str(u["skeptic_score"]))
+    console.print(table)
+
+
+@app.command()
+def logout() -> None:
+    """Remove local AstroHarbor CLI credentials."""
+    if CONFIG_PATH.exists():
+        CONFIG_PATH.unlink()
+        console.print(f"[yellow]Removed credentials[/yellow] <- {CONFIG_PATH}")
+    else:
+        console.print("No local credentials found.")
 
 
 @batch_app.command("list")
