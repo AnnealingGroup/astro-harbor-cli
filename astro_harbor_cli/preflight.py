@@ -3,8 +3,14 @@
 from __future__ import annotations
 
 import ast
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
 from enum import Enum
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -145,4 +151,64 @@ def analyze_ast_risk(script_text: str) -> dict[str, Any]:
                 if bad in low:
                     hard.append(f"forbidden_truth_path_literal:{bad}")
 
+    if "--input-dir" not in script_text and "--output-dir" not in script_text:
+        soft.append("missing_cli_interface:--input-dir/--output-dir")
+
     return {"hard_violations": sorted(set(hard)), "soft_flags": sorted(set(soft)), "risk_score": round(min(1.0, risk), 3)}
+
+
+def run_local_smoke_preflight(script_path: Path, input_dir: Path, timeout_sec: int = 45) -> dict:
+    """Run the script with --input-dir/--output-dir in a temp dir and validate verdict.json output."""
+    _PROXY_KEYS = {"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"}
+    env = {k: v for k, v in os.environ.items() if k not in _PROXY_KEYS}
+
+    with tempfile.TemporaryDirectory() as tmp_out:
+        cmd = [sys.executable, str(script_path), "--input-dir", str(input_dir), "--output-dir", tmp_out]
+        t0 = time.monotonic()
+        try:
+            result = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_sec, env=env)
+        except subprocess.TimeoutExpired as exc:
+            stderr_tail = (exc.stderr or b"")
+            if isinstance(stderr_tail, bytes):
+                stderr_tail = stderr_tail.decode(errors="replace")
+            return {
+                "ok": False,
+                "exit_code": None,
+                "duration_sec": round(time.monotonic() - t0, 2),
+                "n_items": 0,
+                "error": f"TimeoutExpired after {timeout_sec}s",
+                "stderr_tail": stderr_tail[-800:],
+            }
+        duration = round(time.monotonic() - t0, 2)
+        stderr_tail = (result.stderr or "")[-800:]
+
+        verdict_path = Path(tmp_out) / "verdict.json"
+        if not verdict_path.exists():
+            return {
+                "ok": False,
+                "exit_code": result.returncode,
+                "duration_sec": duration,
+                "n_items": 0,
+                "error": "verdict.json not produced",
+                "stderr_tail": stderr_tail,
+            }
+        try:
+            data = json.loads(verdict_path.read_text(encoding="utf-8"))
+            sub = VerdictSubmission.model_validate(data)
+        except Exception as exc:
+            return {
+                "ok": False,
+                "exit_code": result.returncode,
+                "duration_sec": duration,
+                "n_items": 0,
+                "error": f"verdict.json validation failed: {exc}",
+                "stderr_tail": stderr_tail,
+            }
+        return {
+            "ok": result.returncode == 0,
+            "exit_code": result.returncode,
+            "duration_sec": duration,
+            "n_items": len(sub.items),
+            "error": None if result.returncode == 0 else f"Non-zero exit code {result.returncode}",
+            "stderr_tail": stderr_tail,
+        }
