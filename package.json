@@ -1,0 +1,31 @@
+{
+  "name": "astro-harbor-cli",
+  "version": "0.5.0",
+  "description": "Official lightweight Node.js CLI & COI (Harness + Trace) telemetry collector for AstroHarbor competitions",
+  "type": "module",
+  "bin": {
+    "astro": "./bin/astro.mjs",
+    "astro-harbor": "./bin/astro.mjs"
+  },
+  "files": [
+    "bin/",
+    "lib/",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "keywords": [
+    "astro-harbor",
+    "benchmark",
+    "cli",
+    "coi",
+    "trace",
+    "agent-harness"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/AnnealingGroup/astro-harbor-cli.git"
+  }
+}
